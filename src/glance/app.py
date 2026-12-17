@@ -16,6 +16,7 @@ from textual.screen import ModalScreen
 from rich.text import Text
 from textual.widgets import Input, Markdown, Static
 
+from . import face
 from .render import halfblock, parse_headings, sidebar
 from .sources import (IMG_MARK_RE, LINK_RE, Page, ask, fetch_image, fetch_jina,
                       fetch_page, host, looks_like_url, search)
@@ -47,7 +48,7 @@ KEYS = "\n".join(f"- `{k}` {a}" for k, a in KEY_LIST) + (
     "\n\nPelo terminal: `glance site.com` · `glance \"? pergunta\"` · `glance termos de busca` · `glance --help`\n"
 )
 
-HOME = "# glance\n\nNavegador de texto que entende perguntas. Sem cookies, sem banners, sem JavaScript.\n\n" + KEYS
+HOME = f"# {face.FACES['home'][0]} glance\n\nNavegador de texto que entende perguntas. Sem cookies, sem banners, sem JavaScript.\n\n" + KEYS
 
 
 class HelpScreen(ModalScreen):
@@ -84,6 +85,8 @@ ImageBlock { margin: 0 0 1 0; height: auto; width: auto; color: #8b93a1; }
 #mode { width: 10; padding: 0 1; background: #e8b04f; color: #101216; text-style: bold; }
 #where { width: 1fr; padding: 0 1; color: #8b93a1; }
 #info { width: 48; padding: 0 1; color: #8b93a1; text-align: right; }
+#face { width: 8; padding: 0 1 0 0; }
+.face-top { margin: 0 0 1 0; }
 MarkdownH1 { content-align: left top; text-align: left; color: #e8b04f; background: transparent;
              text-style: bold; border-bottom: heavy #e8b04f 50%; padding: 0; margin: 0 0 1 0; }
 MarkdownH2 { color: #74c7dc; background: transparent; text-style: bold;
@@ -203,6 +206,8 @@ class Glance(App):
         self.head_widgets: list | None = None
         self.anchor = None
         self.cur_head = 0
+        self.face_tick = 0
+        self.face_shown = None
 
     # ---------- layout ----------
     def compose(self) -> ComposeResult:
@@ -218,6 +223,7 @@ class Glance(App):
                 yield Static("INÍCIO", id="mode")
                 yield Static("", id="where")
                 yield Static("", id="info")
+                yield Static("", id="face")
             yield Static("", id="keys")
 
     async def on_mount(self) -> None:
@@ -227,6 +233,7 @@ class Glance(App):
         self.hinted: list = []
         self.img_sem = asyncio.Semaphore(4)
         self.set_interval(0.3, self.track_section)
+        self.set_interval(0.1, self.tick_face)
         self.query_one("#view").focus()
         if self.start:
             self.route(self.start)
@@ -256,6 +263,23 @@ class Glance(App):
         else:
             cmd.focus()
         self.refresh_status()
+
+    def face_state(self) -> str:
+        if self.spin_timer:
+            return "think"
+        if self.mode == "hint":
+            return "links"
+        page = self.current
+        return {"read": "read", "search": "search", "answer": "answer", "error": "error"}.get(
+            page.kind if page else "", "home")
+
+    def tick_face(self) -> None:
+        self.face_tick += 1
+        state = self.face_state()
+        shown = (state, face.frame(state, self.face_tick))
+        if shown != self.face_shown:
+            self.face_shown = shown
+            self.query_one("#face", Static).update(Text(shown[1], style=face.color(state)))
 
     FOOTER_KEYS = {
         "idle": [("?", "perguntar"), ("o", "abrir"), ("f", "links"), ("H", "voltar"),
@@ -316,6 +340,9 @@ class Glance(App):
         self.mounted = 0
         with self.batch_update():
             await self.view.remove_children()
+            if page.kind == "answer":
+                await self.view.mount(Static(Text(face.FACES["answer"][0], style=face.color("answer")),
+                                             classes="face-top"))
             await self.mount_more(INITIAL_ITEMS)
         self.head_widgets, self.cur_head = None, 0
         self.view.scroll_home(animate=False)
