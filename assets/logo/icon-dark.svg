@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="glance">
+  <title>glance</title>
+  <g transform="rotate(-7 256 256)">
+    <rect x="70" y="102" width="400" height="356" rx="34" fill="#f4efe3"/>
+    <rect x="46" y="74" width="380" height="336" rx="26" fill="#181b21"/>
+    <path d="M46 148V100A26 26 0 0 1 72 74H400A26 26 0 0 1 426 100V148Z" fill="#e8b04f"/>
+    <rect x="46" y="74" width="380" height="336" rx="26" fill="none" stroke="#f4efe3" stroke-width="22"/>
+    <path d="M46 148H426" stroke="#f4efe3" stroke-width="20"/>
+    <g fill="#101216"><circle cx="92" cy="112" r="11"/><circle cx="126" cy="112" r="11"/><circle cx="160" cy="112" r="11"/></g>
+    <g fill="#f4efe3"><circle cx="154" cy="279" r="80"/><circle cx="318" cy="279" r="80"/></g>
+    <g fill="#101216"><circle cx="186" cy="268" r="40"/><circle cx="350" cy="268" r="40"/></g>
+    <g fill="#fff"><circle cx="200" cy="252" r="12"/><circle cx="364" cy="252" r="12"/></g>
+  </g>
+</svg>

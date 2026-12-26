@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="glance">
+  <title>glance</title>
+  <rect x="1" y="2" width="30" height="28" rx="4" fill="#101216"/>
+  <path d="M3 8V6A2 2 0 0 1 5 4H27A2 2 0 0 1 29 6V8Z" fill="#e8b04f"/>
+  <path d="M3 10H29V26A2 2 0 0 1 27 28H5A2 2 0 0 1 3 26Z" fill="#2a2f38"/>
+  <g fill="#f4efe3"><circle cx="9.5" cy="19" r="6.5"/><circle cx="22.5" cy="19" r="6.5"/></g>
+  <g fill="#101216"><circle cx="12" cy="18" r="3.2"/><circle cx="25" cy="18" r="3.2"/></g>
+</svg>
