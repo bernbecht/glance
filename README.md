@@ -77,6 +77,7 @@ uv run glance
 The app lives in `src/glance/`:
 
 - `app.py`: interface, keys and navigation
+- `home.py`: start screen
 - `sources.py`: pages, search and questions
 - `render.py`: images and table of contents
 - `face.py`: the face

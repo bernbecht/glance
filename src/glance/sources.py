@@ -38,6 +38,16 @@ def looks_like_url(s: str) -> bool:
     return " " not in s and bool(re.match(r"^(https?://)?[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?$", s))
 
 
+def classify(text: str) -> tuple[str, str]:
+    """Decide o que fazer com o que a pessoa digitou: (deep | ask | open | search, argumento)."""
+    text = text.strip()
+    if text.startswith("??"):
+        return "deep", text[2:].strip()
+    if text.startswith("?"):
+        return "ask", text[1:].strip()
+    return ("open" if looks_like_url(text) else "search"), text
+
+
 def normalize_url(s: str) -> str:
     s = s.strip()
     return s if re.match(r"^[a-z]+://", s) else "https://" + s

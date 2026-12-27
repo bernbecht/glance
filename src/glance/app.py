@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from textual import on, work
+from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -17,13 +17,14 @@ from rich.text import Text
 from textual.widgets import Input, Markdown, Static
 
 from . import face
+from .home import Home
 from .render import halfblock, parse_headings, sidebar
-from .sources import (IMG_MARK_RE, LINK_RE, Page, ask, fetch_image, fetch_jina,
-                      fetch_page, host, looks_like_url, search)
+from .sources import (IMG_MARK_RE, LINK_RE, Page, ask, classify, fetch_image, fetch_jina,
+                      fetch_page, host, search)
 
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 HINT_CHARS = "asdfghjklqwertyuiopzxcvbnm"
-MODE_LABEL = {"read": "LEITURA", "answer": "RESPOSTA", "search": "BUSCA", "home": "INÍCIO", "error": "ERRO"}
+MODE_LABEL = {"read": "LEITURA", "answer": "RESPOSTA", "search": "BUSCA", "error": "ERRO"}
 
 KEY_LIST = [
     ("?", "perguntar ao Claude (rápido)"),
@@ -48,8 +49,6 @@ KEYS = "\n".join(f"- `{k}` {a}" for k, a in KEY_LIST) + (
     "\n\nPelo terminal: `glance site.com` · `glance \"? pergunta\"` · `glance termos de busca` · `glance --help`\n"
 )
 
-HOME = f"# {face.FACES['home'][0]} glance\n\nNavegador de texto que entende perguntas. Sem cookies, sem banners, sem JavaScript.\n\n" + KEYS
-
 
 class HelpScreen(ModalScreen):
     BINDINGS = [Binding("escape,h,f1,q", "dismiss", "fechar")]
@@ -72,6 +71,10 @@ Screen { background: #101216; color: #d8d4cc; }
 #cmd:focus { border: none; background: #181b21; }
 #cmd > .input--placeholder { color: #8b93a1; }
 #main { height: 1fr; }
+#home { display: none; }
+.at-home #home { display: block; }
+.at-home #bar, .at-home #view, .at-home #status { display: none; }
+.at-home #bottom { height: 1; }
 #view { width: 1fr; padding: 1 4 1 4; background: #101216; scrollbar-size-vertical: 1; }
 #view Markdown { background: #101216; padding: 0; margin: 0; max-width: 110; }
 #side { width: 34; border-left: solid #2a2f38; padding: 1 2; background: #101216; scrollbar-size-vertical: 1; }
@@ -187,6 +190,9 @@ class Glance(App):
         Binding("q", "quit", "sair"),
     ]
 
+    # sem página aberta, estas ações não têm o que fazer
+    PAGE_ACTIONS = {"hints", "scroll", "section", "toggle_side", "toggle_images", "reload", "jina", "copy"}
+
     def __init__(self, start: str = "") -> None:
         super().__init__()
         self.start = start
@@ -215,12 +221,13 @@ class Glance(App):
             yield Static("›", id="prompt")
             yield Input(id="cmd", placeholder="aperte ? para perguntar ou o para abrir")
         with Horizontal(id="main"):
+            yield Home(id="home")
             yield VerticalScroll(id="view")
             with VerticalScroll(id="side"):
                 yield Static("", id="toc")
         with Vertical(id="bottom"):
             with Horizontal(id="status"):
-                yield Static("INÍCIO", id="mode")
+                yield Static("", id="mode")
                 yield Static("", id="where")
                 yield Static("", id="info")
                 yield Static("", id="face")
@@ -234,16 +241,24 @@ class Glance(App):
         self.img_sem = asyncio.Semaphore(4)
         self.set_interval(0.3, self.track_section)
         self.set_interval(0.1, self.tick_face)
-        self.query_one("#view").focus()
-        if self.start:
+        self.home = self.query_one(Home)
+        self.view.focus()
+        if classify(self.start)[1]:
             self.route(self.start)
         else:
-            await self.show(Page("home", "glance", HOME), push=True, kind="home", arg="")
+            await self.show(Page("home", "glance", ""), push=True, kind="home", arg="")
 
     # ---------- estado ----------
     @property
     def current(self) -> Page | None:
         return self.history[self.pos][0] if 0 <= self.pos < len(self.history) else None
+
+    @property
+    def at_home(self) -> bool:
+        return bool(self.current and self.current.kind == "home")
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        return not (self.at_home and action in self.PAGE_ACTIONS)
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
@@ -280,8 +295,11 @@ class Glance(App):
         if shown != self.face_shown:
             self.face_shown = shown
             self.query_one("#face", Static).update(Text(shown[1], style=face.color(state)))
+            self.home.set_face(shown[1], face.color(state))
 
     FOOTER_KEYS = {
+        "home-field": [("Enter", "ir"), ("↑ ↓", "exemplos"), ("F1", "ajuda"), ("Ctrl+Q", "sair")],
+        "home": [("o", "digitar"), ("?", "perguntar"), ("h", "ajuda"), ("q", "sair")],
         "idle": [("?", "perguntar"), ("o", "abrir"), ("f", "links"), ("H", "voltar"),
                  ("[ ]", "seções"), ("t", "sumário"), ("i", "imagens"), ("h", "ajuda"), ("q", "sair")],
         "ask": [("Enter", "perguntar"), ("??", "a fundo"), ("Esc", "cancelar")],
@@ -292,6 +310,8 @@ class Glance(App):
 
     def refresh_keys(self) -> None:
         mode = "loading" if self.spin_timer and self.mode == "idle" else self.mode
+        if mode == "idle" and self.at_home:
+            mode = "home-field" if self.home.field.has_focus else "home"
         items = self.FOOTER_KEYS[mode]
         if mode == "idle" and self.current and self.current.kind == "read" and "sem texto" in self.current.info:
             items = [("J", "abrir via jina")] + items
@@ -308,7 +328,7 @@ class Glance(App):
         elif self.mode == "open":
             label = "ABRIR"
         else:
-            label = MODE_LABEL.get(page.kind, "") if page else "INÍCIO"
+            label = MODE_LABEL.get(page.kind, "") if page else ""
         self.query_one("#mode", Static).update(label)
         where = (page.url or page.title) if page else ""
         self.query_one("#where", Static).update(where)
@@ -327,6 +347,17 @@ class Glance(App):
         """Monta a página aos poucos: só os primeiros blocos agora, o resto conforme a rolagem."""
         self.labels, self.hinted = {}, []
         self.items, self.head_item, self.headings = [], [], []
+        was_home = self.screen_stack[0].has_class("at-home")
+        self.screen_stack[0].set_class(page.kind == "home", "at-home")
+        if page.kind == "home":
+            self.mounted, self.head_widgets, self.anchor = 0, None, None
+            await self.view.remove_children()
+            self.home.reset()
+            self.update_side()
+            self.refresh_status()
+            return
+        if was_home:
+            self.view.focus()
         parts = IMG_MARK_RE.split(page.markdown)  # texto, índice, texto, índice…
         for i, part in enumerate(parts):
             if i % 2 == 0:
@@ -429,8 +460,8 @@ class Glance(App):
     # ---------- sumário ----------
     def update_side(self) -> None:
         side = self.side
-        side.display = self.side_on and self.size.width >= 100
         page = self.current
+        side.display = self.side_on and self.size.width >= 100 and not self.at_home
         if not page or not side.display:
             return
         n_links = sum(1 for m in LINK_RE.finditer(page.markdown) if m.group(2).startswith("http"))
@@ -529,14 +560,10 @@ class Glance(App):
                 self.load("deep", text.lstrip("? "))
             else:
                 self.load("ask", text)
-        elif text.startswith("??"):
-            self.load("deep", text[2:].strip())
-        elif text.startswith("?"):
-            self.load("ask", text[1:].strip())
-        elif looks_like_url(text):
-            self.load("open", text)
         else:
-            self.load("search", text)
+            kind, arg = classify(text)
+            if arg:
+                self.load(kind, arg)
 
     def start_spin(self, label: str) -> None:
         self.stop_spin()
@@ -548,12 +575,15 @@ class Glance(App):
     def tick(self) -> None:
         self.spin_i += 1
         dt = time.monotonic() - self.spin_t0
-        self.query_one("#info", Static).update(f"[#e8b04f]{SPIN[self.spin_i % 10]}[/] {self.spin_label}… {dt:.1f}s")
+        text = Text.assemble((SPIN[self.spin_i % 10], "#e8b04f"), f" {self.spin_label}… {dt:.1f}s")
+        self.query_one("#info", Static).update(text)
+        self.home.set_loading(text)
 
     def stop_spin(self) -> None:
         if self.spin_timer:
             self.spin_timer.stop()
             self.spin_timer = None
+            self.home.set_loading(None)
             self.refresh_keys()
 
     @work(exclusive=True, group="load")
@@ -561,6 +591,7 @@ class Glance(App):
         label = {"open": f"abrindo {host(arg) or arg}", "jina": "abrindo via jina", "search": "buscando",
                  "ask": "perguntando ao Claude", "deep": "pesquisando a fundo"}[kind]
         self.start_spin(label)
+        timer = self.spin_timer
         try:
             if kind == "open":
                 page = await fetch_page(arg)
@@ -574,7 +605,8 @@ class Glance(App):
             page = Page("error", "erro", f"# Não deu certo\n\n`{type(e).__name__}`: {e}",
                         arg if kind in ("open", "jina") else "")
         finally:
-            self.stop_spin()
+            if self.spin_timer is timer:  # outro carregamento pode já ter tomado o lugar deste
+                self.stop_spin()
         await self.show(page, push=push, kind=kind, arg=arg)
 
     # ---------- entrada ----------
@@ -585,6 +617,16 @@ class Glance(App):
             return
         self.set_mode("idle")
         self.route(text, mode)
+
+    @on(Input.Submitted, "#home-cmd")
+    def home_submitted(self, event: Input.Submitted) -> None:
+        self.route(event.value)
+
+    @on(events.DescendantFocus)
+    @on(events.DescendantBlur)
+    def focus_moved(self) -> None:
+        if self.at_home:
+            self.call_after_refresh(self.refresh_keys)
 
     @on(Input.Changed, "#cmd")
     def changed(self, event: Input.Changed) -> None:
@@ -613,9 +655,15 @@ class Glance(App):
         self.push_screen(HelpScreen())
 
     def action_ask(self) -> None:
+        if self.at_home:
+            self.home.edit("? ")
+            return
         self.set_mode("ask")
 
     def action_open(self) -> None:
+        if self.at_home:
+            self.home.field.focus()
+            return
         self.set_mode("open")
 
     async def action_hints(self) -> None:
@@ -632,6 +680,11 @@ class Glance(App):
         if self.spin_timer:
             self.workers.cancel_group(self, "load")
             self.stop_spin()
+            if self.at_home:  # o texto fica no campo para corrigir
+                return
+        if self.at_home:
+            self.screen.set_focus(None)
+            return
         was_hint = self.mode == "hint"
         self.set_mode("idle")
         if was_hint:
